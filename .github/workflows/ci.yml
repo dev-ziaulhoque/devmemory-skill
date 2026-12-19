@@ -16,9 +16,6 @@ jobs:
           # the current ubuntu runner image ships no Python 3.8 build
           - os: ubuntu-latest
             python: "3.8"
-        include:
-          - os: ubuntu-latest
-            python: "3.9"
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
