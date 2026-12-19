@@ -35,9 +35,11 @@ def index_project(proj):
         dirs[:] = [d for d in dirs if d not in IGNORE]
         for f in files:
             p = Path(root, f)
-            if p.suffix not in EXT or f.endswith(SKIP_SUFFIX):
+            if p.suffix not in EXT or f.endswith(SKIP_SUFFIX) or p.is_symlink():
                 continue
             try:
+                if p.stat().st_size > 1_000_000:
+                    continue
                 lines = p.read_text(errors="ignore").splitlines()
             except OSError:
                 continue

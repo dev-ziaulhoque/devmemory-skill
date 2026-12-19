@@ -16,4 +16,9 @@ bash ~/devmemory-skill/install.sh
 `/devmemory init` · `/devmemory sync` · `/devmemory find <name>` · `/devmemory learn "<rule>"` ·
 `/devmemory decide "<what>" "<why>"` · `/devmemory progress "<text>"` · `/devmemory status`
 
+## Security
+Offline, stdlib-only, never executes project code. `scripts/scan.py scan <project>` is a read-only
+malware-pattern scan and `scripts/scan.py verify` checks the skill itself for tampering.
+See [SECURITY.md](SECURITY.md).
+
 Requires Python 3.8+. License: MIT.
