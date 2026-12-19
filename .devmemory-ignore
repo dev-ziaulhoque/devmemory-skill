@@ -1,0 +1,5 @@
+# Test fixtures intentionally contain malicious-looking strings.
+tests/*
+# Docs describe the patterns the scanner looks for.
+SECURITY.md
+CONTRIBUTING.md

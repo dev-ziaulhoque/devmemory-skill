@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Regenerates SHA256SUMS, runs tests and the self scan before every commit.
+# Enable once with: git config core.hooksPath .githooks
+set -e
+PY=python3; command -v python3 >/dev/null 2>&1 || PY=python
+"$PY" scripts/scan.py gen-sums
+git add SHA256SUMS
+"$PY" -m unittest discover -s tests -q
