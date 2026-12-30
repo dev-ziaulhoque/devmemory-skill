@@ -5,4 +5,5 @@ set -e
 PY=python3; command -v python3 >/dev/null 2>&1 || PY=python
 "$PY" scripts/scan.py gen-sums
 git add SHA256SUMS
-"$PY" -m unittest discover -s tests -q
+# tests create their own repositories: drop the variables git sets for hooks
+(unset $(git rev-parse --local-env-vars); "$PY" -B -m unittest discover -s tests -q)
