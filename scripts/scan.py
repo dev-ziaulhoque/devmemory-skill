@@ -343,7 +343,7 @@ def deps(proj, mode, out=print):
 
 # --------------------------------------------------------------------------- verify / update
 def sums_targets(root=ROOT):
-    files = ["SKILL.md", "install.sh", "install.ps1"]
+    files = ["SKILL.md", "WRITING.md", "install.sh", "install.ps1"]
     files += sorted(p.relative_to(root).as_posix() for p in (root / "scripts").glob("*.py"))
     files += sorted(p.relative_to(root).as_posix() for d in ("templates", "packs") for p in (root / d).glob("*.md"))
     return [f for f in files if (root / f).exists()]

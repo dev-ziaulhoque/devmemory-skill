@@ -13,6 +13,7 @@ Standard library only, offline, never executes project code. Works on macOS, Lin
   devmemory.py uninstall [project] [--purge]  remove pointer blocks (and .devmemory/ with --purge)
   devmemory.py scan      [project] [--strict]  read-only security scan (--strict for untrusted code)
   devmemory.py deps      snapshot|check [project]   watch dependency changes
+  devmemory.py message   check <file|->         find AI-style wording in a draft
   devmemory.py verify                       check this skill's files against SHA256SUMS
   devmemory.py update    [--apply]          safe update of the skill (fast-forward only)
 """
@@ -297,6 +298,9 @@ def main(a):
     c, rest = a[0], a[1:]
     flags = [x for x in rest if x.startswith("--")]
     args = [x for x in rest if not x.startswith("--")]
+    if c == "message":
+        import message
+        sys.exit(message.main(a[1:]))
     if c == "verify":
         sys.exit(1 if sec.verify() else 0)
     if c == "update":

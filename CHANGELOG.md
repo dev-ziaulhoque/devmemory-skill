@@ -1,5 +1,8 @@
 # Changelog
 
+## v1.1.0 - 2026-12-30
+- Writing rules and `message check` for client-facing text.
+
 ## v1.0.1 - 2026-12-30
 Security release. Please update.
 - Scanning a hostile repository could run a program named in its git config. Fixed.

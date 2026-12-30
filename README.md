@@ -75,6 +75,10 @@ In Claude Code, inside a project:
 Or from a terminal: `python3 ~/.claude/skills/devmemory/scripts/devmemory.py <command>`
 (Windows: `python`). Add `scan` and `deps check` to your CI to guard pull requests.
 
+## Messages that sound like you
+
+Before writing a client update, email or comment, the agent follows `WRITING.md`: short, plain, your language, nothing claimed that is not true. `message check` flags stock AI wording in a draft. It is a style checklist, not an AI detector.
+
 ## Files added to a project
 
 ```text
