@@ -11,7 +11,7 @@ Standard library only, offline, never executes project code. Works on macOS, Lin
   devmemory.py progress  "<text>"           overwrite PROGRESS.md
   devmemory.py status    [project]
   devmemory.py uninstall [project] [--purge]  remove pointer blocks (and .devmemory/ with --purge)
-  devmemory.py scan      [project]          read-only security scan
+  devmemory.py scan      [project] [--strict]  read-only security scan (--strict for untrusted code)
   devmemory.py deps      snapshot|check [project]   watch dependency changes
   devmemory.py verify                       check this skill's files against SHA256SUMS
   devmemory.py update    [--apply]          safe update of the skill (fast-forward only)
@@ -24,6 +24,9 @@ import shutil
 import sys
 from pathlib import Path
 
+# never load cached bytecode from the skill folder: a planted .pyc would run instead of the source
+sys.dont_write_bytecode = True
+sys.pycache_prefix = os.path.join(os.devnull, "devmemory")
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import scan as sec  # noqa: E402
 
@@ -66,10 +69,35 @@ def project_path(arg=None):
 
 
 def read(p):
+    if not p.is_file() or p.stat().st_size > 20_000_000:
+        return ""
     return p.read_text(encoding="utf-8", errors="ignore")
 
 
-def write(p, text):
+def guard(proj, p):
+    """Refuse to write through a symlink that leaves the project (a hostile repo could plant one)."""
+    if not sec.inside(proj, p):
+        sys.exit(f"refused: {p} points outside the project")
+    # walk up from the target to the project root; no symlink is allowed below the root
+    base, root, node = Path(proj).absolute(), Path(proj).resolve(), Path(p).absolute()
+    while node != node.parent and node != base:
+        if node.is_symlink():
+            sys.exit(f"refused: {node} is a symlink")
+        if node.resolve() == root:
+            break
+        node = node.parent
+    return p
+
+
+def alias(proj, name):
+    """CLAUDE.md -> AGENTS.md (or the reverse) is a common setup: write the real file only."""
+    f = proj / name
+    other = {"CLAUDE.md": "AGENTS.md", "AGENTS.md": "CLAUDE.md"}.get(name)
+    return bool(other) and f.is_symlink() and f.resolve() == (proj / other).resolve()
+
+
+def write(p, text, proj=None):
+    guard(proj or Path.cwd(), p)
     with open(p, "w", encoding="utf-8", newline="\n") as fh:
         fh.write(text)
 
@@ -77,9 +105,9 @@ def write(p, text):
 # --------------------------------------------------------------------------- ignore rules
 def load_gitignore(proj):
     pats = []
-    f = proj / ".gitignore"
-    if f.exists():
-        for line in read(f).splitlines():
+    text = sec.read_text(proj, proj / ".gitignore", 200_000)
+    if text:
+        for line in text.splitlines():
             line = line.strip()
             if line and not line.startswith(("#", "!")):
                 pats.append(line.rstrip("/").lstrip("/"))
@@ -142,9 +170,15 @@ def symbols_file(proj):
     return proj / MEM / "symbols.txt"
 
 
+def ensure_mem(proj):
+    mem = guard(proj, proj / MEM)
+    mem.mkdir(exist_ok=True)
+    return mem
+
+
 def index_project(proj, only=None):
-    (proj / MEM).mkdir(exist_ok=True)
-    sf = symbols_file(proj)
+    ensure_mem(proj)
+    sf = guard(proj, symbols_file(proj))
     if only:  # incremental: replace the lines of one file
         proj = proj.resolve()
         target = Path(only).resolve()
@@ -152,14 +186,14 @@ def index_project(proj, only=None):
             rel = target.relative_to(proj).as_posix()
         except ValueError:
             sys.exit(f"refused: {target} is outside the project")
-        keep = [l for l in (read(sf).splitlines() if sf.exists() else []) if l.split("\t")[2].rsplit(":", 1)[0] != rel]
+        keep = [l for l in (read(sf).splitlines() if sf.exists() else []) if l.count("\t") == 2 and l.split("\t")[2].rsplit(":", 1)[0] != rel]
         new = symbols_of(target, rel) if target.exists() and target.suffix in EXT and not target.is_symlink() else []
-        write(sf, "\n".join(keep + new) + "\n")
+        write(sf, "\n".join(keep + new) + "\n", proj)
         return len(new)
     out = []
     for p, rel in source_files(proj):
         out.extend(symbols_of(p, rel))
-    write(sf, "\n".join(out) + "\n")
+    write(sf, "\n".join(out) + "\n", proj)
     return len(out)
 
 
@@ -168,9 +202,9 @@ def find(name, proj):
     if not sf.exists():
         sys.exit("no index yet: run `devmemory.py init` first")
     q = name.lower()
-    hits = [l for l in read(sf).splitlines() if q in l.split("\t")[0].lower()]
+    hits = [l for l in read(sf).splitlines() if l.count("\t") == 2 and q in l.split("\t")[0].lower()]
     hits.sort(key=lambda l: (l.split("\t")[0].lower() != q, len(l)))
-    print("\n".join(hits[:30]) or "no match")
+    print("\n".join("\t".join(sec.clean(x) for x in h.split("\t")) for h in hits[:30]) or "no match")
 
 
 # --------------------------------------------------------------------------- init / uninstall
@@ -187,30 +221,34 @@ def strip_block(text):
 
 
 def init(proj):
-    mem = proj / MEM
-    mem.mkdir(exist_ok=True)
+    mem = ensure_mem(proj)
+    for name in ("CLAUDE.md", "AGENTS.md", ".gitignore"):
+        if not alias(proj, name):
+            guard(proj, proj / name)
     for t in TEMPLATES.glob("*.md"):
         if not (mem / t.name).exists():
-            shutil.copyfile(t, mem / t.name)
+            shutil.copyfile(t, guard(proj, mem / t.name))
     n = index_project(proj)
     gi = proj / ".gitignore"
     cur = read(gi) if gi.exists() else ""
     if f"{MEM}/symbols.txt" not in cur:
-        write(gi, cur + ("\n" if cur and not cur.endswith("\n") else "") + f"{MEM}/symbols.txt\n")
+        write(gi, cur + ("\n" if cur and not cur.endswith("\n") else "") + f"{MEM}/symbols.txt\n", proj)
     for name in ("CLAUDE.md", "AGENTS.md"):  # idempotent: replace our block, keep user content
+        if alias(proj, name):
+            continue
         f = proj / name
         cur = strip_block(read(f)) if f.exists() else ""
-        write(f, cur + ("\n" if cur and not cur.endswith("\n") else "") + pointer_block())
+        write(f, cur + ("\n" if cur and not cur.endswith("\n") else "") + pointer_block(), proj)
     print(f"devmemory ready: {n} symbols indexed. Start a NEW chat so the pointer loads.")
 
 
 def uninstall(proj, purge):
     for name in ("CLAUDE.md", "AGENTS.md"):
         f = proj / name
-        if f.exists() and START in read(f):
+        if f.exists() and not alias(proj, name) and START in read(f):
             new = strip_block(read(f)).rstrip() + "\n"
             if new.strip():
-                write(f, new)
+                write(f, new, proj)
             else:
                 f.unlink()
             print(f"removed pointer block from {name}")
@@ -238,7 +276,7 @@ def append(fname, line):
         sys.exit("run `devmemory.py init` first (inside the project)")
     if sec.looks_secret(line):
         sys.exit("refused: text looks like a secret/credential. Memory files get committed.")
-    with open(Path(MEM, fname), "a", encoding="utf-8", newline="\n") as fh:
+    with open(guard(Path.cwd(), Path(MEM, fname)), "a", encoding="utf-8", newline="\n") as fh:
         fh.write(f"- {datetime.date.today()}: {line}\n")
     print(f"saved to {MEM}/{fname}")
 
@@ -264,7 +302,7 @@ def main(a):
     if c == "update":
         sys.exit(sec.update("--apply" in flags))
     if c == "scan":
-        sys.exit(1 if sec.scan(project_path(args[0] if args else None)) else 0)
+        sys.exit(1 if sec.scan(project_path(args[0] if args else None), strict="--strict" in flags) else 0)
     if c == "deps":
         if not args or args[0] not in ("snapshot", "check"):
             sys.exit("usage: deps snapshot|check [project]")

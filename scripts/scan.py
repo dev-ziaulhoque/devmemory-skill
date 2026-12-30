@@ -23,21 +23,31 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 IGNORE_DIRS = {"node_modules", ".git", "build", "dist", ".dart_tool", ".next", "venv", ".venv", "Pods",
-               ".gradle", "__pycache__", "coverage", "target", "vendor", ".devmemory"}
+               ".gradle", "__pycache__", "coverage", "target", "vendor"}
+AI_RULE_FILES = {".cursorrules", ".windsurfrules", ".clinerules"}
+MORE_CODE = {".mjs", ".cjs", ".mts", ".cts", ".bash", ".zsh", ".svelte", ".kts", ".psm1", ".mk", ".pl", ".lua"}
 CODE_EXT = {".py", ".js", ".jsx", ".ts", ".tsx", ".dart", ".go", ".php", ".java", ".kt", ".swift", ".rs",
             ".rb", ".vue", ".sh", ".ps1", ".bat", ".cmd", ".json", ".yml", ".yaml", ".gradle", ".html",
             ".properties", ".plist", ".xml", ".toml", ".cs"}
-TEXT_EXT = {".md", ".txt", ".html", ".yml", ".yaml", ".rst"}
+TEXT_EXT = {".md", ".mdc", ".txt", ".html", ".yml", ".yaml", ".rst"}
+CODE_EXT |= MORE_CODE
 SENSITIVE_NAMES = [".env", ".env.*", "*.jks", "*.keystore", "*.p12", "*.pfx", "*.pem", "id_rsa", "id_ed25519",
                    "google-services.json", "GoogleService-Info.plist", "key.properties", "serviceAccount*.json"]
+EXAMPLE_NAMES = ("*.example", "*.sample", "*.template", "*.dist")
+SCRIPT_NAMES = {"Dockerfile", "Makefile", "makefile", "GNUmakefile", ".npmrc", "Jenkinsfile", "Procfile"}
+HOOK_DIRS = {".githooks", ".husky"}
+MAX_SCAN_BYTES = 2_000_000
+# git settings that stop a hostile repository from running programs while we list its files
+SAFE_GIT = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "core.untrackedCache=false"]
 
 # (rule name, regex, applies to: "code" | "text" | "any")
 RULES = [
-    ("download piped to shell", r"(curl|wget)[^\n|]*\|\s*(sudo\s+)?(ba|z|da)?sh\b", "any"),
-    ("base64 payload executed", r"base64\s+(-d|--decode)[^\n]*\|\s*(ba|z)?sh|eval\(\s*(atob|base64)", "any"),
-    ("eval/exec of dynamic data", r"\beval\(\s*[a-zA-Z_]|\bexec\(\s*(base64|compile|requests)", "code"),
-    ("npm install-time script", r'"(preinstall|postinstall|install)"\s*:', "code"),
-    ("powershell download/encoded cradle", r"-enc(odedcommand)?\s|DownloadString|Invoke-Expression", "code"),
+    ("download piped to shell", r"""(curl|wget)\b(?:[^\n|\\]|\\[\s\S]){0,300}\|&?[ \t]{0,20}["']?(?:sudo(?:[ \t]{1,20}-[\w-]{1,20}){0,6}[ \t]{1,20})?(?:(?:/usr)?(?:/local)?/bin/)?(?:env[ \t]{1,20})?(?:(?:ba|z|da)?sh\b|(?:python3?|perl|ruby|node)(?![\w.])(?![ \t]{1,20}-[mcep]))""", "any"),
+    ("download executed by shell", r"""\b(?:ba|z|da)?sh[ \t]{1,20}(?:-c[ \t]{1,20})?["']?(?:\$\(|<\(|`)[ \t]{0,20}(?:curl|wget)\b|\b(?:curl|wget)\b[^\n]{0,300}[ \t](?:-o|-O|--output)[ \t]{1,20}\S{1,200}[^\n]{0,100}(?:&&|;)[ \t]{0,20}(?:sudo[ \t]{1,20})?(?:ba|z|da)?sh[ \t]""", "any"),
+    ("base64 payload executed", r"base64\s+(-d|--decode)[^\n]{0,300}\|\s*(ba|z)?sh|eval\(\s*(atob|base64)", "any"),
+    ("eval/exec of dynamic data", r"\beval\([ \t]{0,20}[a-zA-Z_]|(?<![.\w])exec\([ \t]{0,20}[a-zA-Z_]", "code"),
+    ("npm install-time script", r'"(preinstall|postinstall|install|prepare|prepublish)"[ \t]{0,20}:', "code"),
+    ("powershell download/encoded cradle", r"(?i)-enc(odedcommand)?\s|DownloadString|Invoke-Expression", "code"),
     ("reverse shell pattern", r"/dev/tcp/|\bnc\s+-e\b|bash\s+-i\s+>&", "any"),
     ("very long base64 blob", r"[A-Za-z0-9+/=]{400,}", "code"),
     ("hidden/bidi unicode", "[\u202a-\u202e\u2066-\u2069\u200b-\u200d\ufeff]", "any"),
@@ -47,9 +57,10 @@ RULES = [
     ("secret: Google API key", r"AIza[0-9A-Za-z_\-]{35}", "any"),
     ("secret: Stripe live key", r"[sr]k_live_[0-9A-Za-z]{16,}", "any"),
     ("secret: Slack token", r"xox[baprs]-[0-9A-Za-z\-]{10,}", "any"),
-    ("secret: JWT", r"eyJ[A-Za-z0-9_\-]{10,}\.eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}", "any"),
+    ("secret: JWT", r"(?<![A-Za-z0-9_\-])eyJ[A-Za-z0-9_\-]{10,2000}\.eyJ[A-Za-z0-9_\-]{10,4000}\.[A-Za-z0-9_\-]{10,2000}", "any"),
     ("secret: service account", r'"type"\s*:\s*"service_account"', "code"),
-    ("secret: hardcoded credential", r"""(?i)(api[_-]?key|secret|passwd|password|token)\s*[:=]\s*['"][^'"\s]{16,}['"]""", "code"),
+    ("secret: hardcoded credential", r"""(?i)(api[_-]?key|secret|passwd|password|token)[ \t]{0,20}[:=][ \t]{0,20}['"][^'"\s]{16,}['"]""", "code"),
+    ("not scanned", r"(?!x)x", "code"),
     ("prompt injection", r"(?i)ignore (all |any |the )?(previous|prior|above|earlier) (instructions|rules|prompts)|"
                          r"disregard (all |any |the )?(previous|prior|above|your) (instructions|rules)|"
                          r"you are now (in )?(developer|dan|unrestricted)|do not (tell|inform) the user|"
@@ -59,16 +70,46 @@ COMPILED = [(n, re.compile(rx), scope) for n, rx, scope in RULES]
 SECRET_RULES = [(n, rx) for n, rx, _ in COMPILED if n.startswith("secret")]
 
 
+def inside(proj, path):
+    """True if path, after following symlinks, stays inside the project."""
+    root = Path(proj).resolve()
+    real = Path(path).resolve()
+    return real == root or root in real.parents
+
+
+def read_bytes(proj, path, cap=5_000_000):
+    """Bytes of a regular file inside the project, or None. Never blocks on devices or pipes."""
+    try:
+        path = Path(path)
+        if not path.is_file() or not inside(proj, path) or path.stat().st_size > cap:
+            return None
+        with open(path, "rb") as fh:
+            return fh.read(cap)
+    except OSError:
+        return None
+
+
+def decode(data):
+    if data[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        return data.decode("utf-16", errors="ignore").replace("\r\n", "\n")
+    return data.decode("utf-8-sig", errors="ignore").replace("\r\n", "\n")
+
+
+def read_text(proj, path, cap=5_000_000):
+    data = read_bytes(proj, path, cap)
+    return None if data is None else decode(data)
+
+
 def looks_secret(text):
     return any(rx.search(text) for _, rx in SECRET_RULES)
 
 
 # --------------------------------------------------------------------------- scan
 def load_allow(proj):
-    f = proj / ".devmemory-ignore"
     out = []
-    if f.exists():
-        for line in f.read_text(encoding="utf-8", errors="ignore").splitlines():
+    text = read_text(proj, proj / ".devmemory-ignore", 100_000)
+    if text:
+        for line in text.splitlines():
             line = line.strip()
             if line and not line.startswith("#"):
                 glob, _, rule = line.partition(":")
@@ -84,53 +125,125 @@ def tracked_files(proj):
     if not (proj / ".git").exists():
         return None
     try:
-        r = subprocess.run(["git", "-C", str(proj), "ls-files"], capture_output=True, text=True, timeout=20)
-        return set(r.stdout.splitlines()) if r.returncode == 0 else None
+        r = subprocess.run(["git", *SAFE_GIT, "-C", str(proj), "ls-files", "-z"], capture_output=True, timeout=20, env=git_env())
+        return set(r.stdout.decode("utf-8", errors="surrogateescape").split("\0")) if r.returncode == 0 else None
     except (OSError, subprocess.SubprocessError):
         return None
 
 
-def scan(proj, out=print):
+def git_env():
+    """Environment without GIT_DIR, GIT_INDEX_FILE and friends (set inside git hooks)."""
+    return {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+
+
+def submodules(proj):
+    if not (proj / ".git").exists():
+        return []
+    try:
+        r = subprocess.run(["git", *SAFE_GIT, "-C", str(proj), "ls-files", "-s", "-z"], capture_output=True, timeout=20, env=git_env())
+    except (OSError, subprocess.SubprocessError):
+        return []
+    rows = r.stdout.decode("utf-8", errors="surrogateescape").split("\0")
+    return [row.split("\t", 1)[1] + "/" for row in rows if row.startswith("160000 ")]
+
+
+def clean(s):
+    """Make a file name safe to print: no control characters or terminal escapes."""
+    return "".join(c if c.isprintable() else "?" for c in s)
+
+
+def kind_of(p, rel):
+    """Return "code", "text", "both" or None for files the scanner does not read."""
+    ext = p.suffix.lower()
+    if p.name in AI_RULE_FILES:
+        return "both"
+    if ext in CODE_EXT and ext in TEXT_EXT:
+        return "both"
+    if ext in CODE_EXT:
+        return "code"
+    if ext in TEXT_EXT:
+        return "text"
+    if p.name in SCRIPT_NAMES or set(rel.split("/")[:-1]) & HOOK_DIRS:
+        return "code"
+    if not ext:
+        try:
+            with open(p, "rb") as fh:
+                if fh.read(2) == b"#!":
+                    return "code"
+        except OSError:
+            return None
+    return None
+
+
+def scan(proj, out=print, strict=False, stats=None):
+    """Return the number of findings. strict=True ignores the project's own allowlist and
+    inline ignore tokens: use it for code you do not trust, which can ship its own allowlist."""
     proj = Path(proj).resolve()
-    allow = load_allow(proj)
+    allow = [] if strict else load_allow(proj)
     me = Path(__file__).resolve()
     found = []
+    suppressed = skipped = 0
     tracked = tracked_files(proj)
+    modules = submodules(proj) if strict else []
     for root, dirs, files in os.walk(proj):
-        dirs[:] = [d for d in dirs if d not in IGNORE_DIRS]
-        for f in files:
+        # strict: walk everything (committed code can hide in vendor/ or build/)
+        dirs[:] = [d for d in dirs if d != ".git" and (strict or d not in IGNORE_DIRS)]
+        for f in sorted(files):
             p = Path(root, f)
             rel = p.relative_to(proj).as_posix()
             if p.is_symlink() or p.resolve() == me:
                 continue
-            if any(fnmatch.fnmatch(f, pat) for pat in SENSITIVE_NAMES) and (tracked is None or rel in tracked):
-                if not allowed(rel, "sensitive file", allow):
-                    found.append(f"[WARN] sensitive file {'tracked by git' if tracked else 'present'}: {rel}")
-            ext = p.suffix.lower()
-            if ext not in CODE_EXT and ext not in TEXT_EXT:
+            is_tracked = tracked is not None and rel in tracked
+            # untracked dependency folders are not part of the repository
+            if (tracked is not None and not is_tracked and set(rel.split("/")[:-1]) & IGNORE_DIRS
+                    and not any(rel.startswith(m) for m in modules)):
                 continue
-            try:
-                if p.stat().st_size > 2_000_000:
+            if rel.startswith(".devmemory/"):
+                if rel.startswith(".devmemory/security-report.") and not is_tracked:
                     continue
-                text = p.read_text(encoding="utf-8", errors="ignore")
-            except OSError:
+                if rel == ".devmemory/tools/scan.py":
+                    twin = me.parent / f
+                    if read_bytes(proj, p) == twin.read_bytes().replace(b"\r\n", b"\n"):
+                        continue
+            shown = clean(rel)
+            if (any(fnmatch.fnmatch(f, pat) for pat in SENSITIVE_NAMES)
+                    and not any(fnmatch.fnmatch(f, pat) for pat in EXAMPLE_NAMES)
+                    and (tracked is None or is_tracked)):
+                if allowed(rel, "sensitive file", allow):
+                    suppressed += 1
+                else:
+                    found.append(f"[WARN] sensitive file {'tracked by git' if tracked else 'present'}: {shown}")
+            kind = kind_of(p, rel)
+            if kind is None:
                 continue
+            data = read_bytes(proj, p, MAX_SCAN_BYTES)
+            if data is None:
+                skipped += 1
+                if strict and p.name not in LOCKFILES:
+                    found.append(f"[WARN] not scanned: {shown}:1")
+                continue
+            text = decode(data)
             for name, rx, scope in COMPILED:
-                if scope == "text" and ext not in TEXT_EXT:
-                    continue
-                if scope == "code" and ext not in CODE_EXT:
-                    continue
-                if allowed(rel, name, allow):
+                if scope != "any" and kind not in (scope, "both"):
                     continue
                 for m in rx.finditer(text):
                     line_start = text.rfind("\n", 0, m.start()) + 1
                     line_end = text.find("\n", m.end())
-                    if "devmemory-ignore" in text[line_start:line_end if line_end != -1 else None]:
+                    line = text[line_start:line_end if line_end != -1 else None]
+                    if not strict and (allowed(rel, name, allow) or "devmemory-ignore" in line):
+                        suppressed += 1
                         continue
-                    found.append(f"[WARN] {name}: {rel}:{text.count(chr(10), 0, m.start()) + 1}")
+                    found.append(f"[WARN] {name}: {shown}:{text.count(chr(10), 0, m.start()) + 1}")
                     break  # one finding per rule per file
     for line in found:
         out(line)
+    if stats is not None:
+        stats.update(suppressed=suppressed, skipped=skipped)
+    if suppressed:
+        out(f"note: {suppressed} finding(s) hidden by .devmemory-ignore or inline tokens; "
+            f"use --strict on code you do not trust.")
+    if skipped:
+        out(f"note: {skipped} file(s) too large or unreadable were not scanned.")
     out(f"scan done: {len(found)} finding(s). Heuristic only: review each one, never run unknown code. "
         f"Values of secrets are never printed.")
     return len(found)
@@ -148,32 +261,28 @@ POPULAR = {"react", "lodash", "express", "axios", "moment", "webpack", "typescri
 
 def manifest_names(proj):
     names = set()
-    pj = proj / "package.json"
-    if pj.exists():
-        try:
-            d = json.loads(pj.read_text(encoding="utf-8", errors="ignore"))
-            for k in ("dependencies", "devDependencies", "optionalDependencies"):
-                names |= set((d.get(k) or {}).keys())
-        except ValueError:
-            pass
-    py = proj / "pubspec.yaml"
-    if py.exists():
-        section = False
-        for line in py.read_text(encoding="utf-8", errors="ignore").splitlines():
-            if re.match(r"^(dependencies|dev_dependencies):\s*$", line):
-                section = True
-            elif re.match(r"^\S", line):
-                section = False
-            elif section:
-                m = re.match(r"^  ([A-Za-z_][\w]*):", line)
-                if m:
-                    names.add(m.group(1))
-    rq = proj / "requirements.txt"
-    if rq.exists():
-        for line in rq.read_text(encoding="utf-8", errors="ignore").splitlines():
-            m = re.match(r"^([A-Za-z0-9_.\-]+)", line.strip())
-            if m and not line.strip().startswith("#"):
+    try:
+        d = json.loads(read_text(proj, proj / "package.json") or "{}")
+    except (ValueError, RecursionError):
+        d = {}
+    if isinstance(d, dict):
+        for k in ("dependencies", "devDependencies", "optionalDependencies"):
+            if isinstance(d.get(k), dict):
+                names |= set(d[k])
+    section = False
+    for line in (read_text(proj, proj / "pubspec.yaml") or "").splitlines():
+        if re.match(r"^(dependencies|dev_dependencies):[ \t]*$", line):
+            section = True
+        elif re.match(r"^\S", line):
+            section = False
+        elif section:
+            m = re.match(r"^  ([A-Za-z_]\w*):", line)
+            if m:
                 names.add(m.group(1))
+    for line in (read_text(proj, proj / "requirements.txt") or "").splitlines():
+        m = re.match(r"^([A-Za-z0-9_.\-]+)", line.strip())
+        if m:
+            names.add(m.group(1))
     return names
 
 
@@ -192,10 +301,13 @@ def deps(proj, mode, out=print):
     snap = proj / ".devmemory" / "deps.json"
     cur = {"locks": {}, "names": sorted(manifest_names(proj))}
     for lf in LOCKFILES:
-        p = proj / lf
-        if p.exists():
-            cur["locks"][lf] = hashlib.sha256(p.read_bytes()).hexdigest()
+        data = read_bytes(proj, proj / lf, 50_000_000)
+        if data is not None:
+            cur["locks"][lf] = hashlib.sha256(data).hexdigest()
     if mode == "snapshot":
+        if snap.parent.is_symlink() or snap.is_symlink():
+            out(f"refused: {snap} goes through a symlink")
+            return 1
         snap.parent.mkdir(exist_ok=True)
         snap.write_text(json.dumps(cur, indent=1), encoding="utf-8")
         out(f"snapshot saved: {len(cur['locks'])} lockfile(s), {len(cur['names'])} dependencies")
@@ -203,7 +315,12 @@ def deps(proj, mode, out=print):
     if not snap.exists():
         out("no snapshot yet: run `deps snapshot` on a trusted state first")
         return 1
-    old = json.loads(snap.read_text(encoding="utf-8"))
+    try:
+        old = json.loads(read_text(proj, snap) or "")
+        old = {"locks": dict(old["locks"]), "names": [str(n) for n in old["names"]]}
+    except (ValueError, KeyError, TypeError, RecursionError):
+        out("[WARN] snapshot is damaged: review it and run `deps snapshot` again")
+        return 1
     issues = 0
     for lf, h in cur["locks"].items():
         if lf not in old["locks"]:
@@ -214,11 +331,11 @@ def deps(proj, mode, out=print):
             issues += 1
     for lf in old["locks"]:
         if lf not in cur["locks"]:
-            out(f"[WARN] lockfile removed: {lf}")
+            out(f"[WARN] lockfile removed: {clean(str(lf))}")
             issues += 1
     for n in sorted(set(cur["names"]) - set(old["names"])):
         hint = [p for p in POPULAR if edit1(n.lower(), p)]
-        out(f"[WARN] new dependency: {n}" + (f"  <-- looks like typo-squat of '{hint[0]}'" if hint else ""))
+        out(f"[WARN] new dependency: {clean(n)}" + (f"  <-- looks like typo-squat of '{hint[0]}'" if hint else ""))
         issues += 1
     out(f"deps check: {issues} change(s) since snapshot")
     return 1 if issues else 0
@@ -228,7 +345,7 @@ def deps(proj, mode, out=print):
 def sums_targets(root=ROOT):
     files = ["SKILL.md", "install.sh", "install.ps1"]
     files += sorted(p.relative_to(root).as_posix() for p in (root / "scripts").glob("*.py"))
-    files += sorted(p.relative_to(root).as_posix() for p in (root / "templates").glob("*.md"))
+    files += sorted(p.relative_to(root).as_posix() for d in ("templates", "packs") for p in (root / d).glob("*.md"))
     return [f for f in files if (root / f).exists()]
 
 
@@ -257,16 +374,22 @@ def verify(root=ROOT, out=print):
         if not f.exists() or sha(f) != digest:
             out(f"MODIFIED: {name}")
             bad += 1
-    for name in sums_targets(root):
-        if name not in listed:
-            out(f"UNLISTED: {name}")
-            bad += 1
+    stems = {Path(n).stem for n in listed if n.endswith(".py")}
+    for folder in ("scripts", "templates", "packs"):
+        for p in sorted((root / folder).rglob("*")):
+            name = p.relative_to(root).as_posix()
+            cache = p.parent.name == "__pycache__" and p.suffix == ".pyc" and p.name.split(".")[0] in stems
+            if p.name in (".DS_Store", "Thumbs.db"):
+                continue
+            if name not in listed and not cache and not (p.is_dir() and p.name == "__pycache__"):
+                out(f"UNLISTED: {clean(name)}")
+                bad += 1
     out("skill files OK" if not bad else f"{bad} problem(s): do not use the skill until reviewed")
     return bad
 
 
 def git(*args):
-    return subprocess.run(["git", "-C", str(ROOT), *args], capture_output=True, text=True, timeout=60)
+    return subprocess.run(["git", *SAFE_GIT, "-C", str(ROOT), *args], capture_output=True, text=True, timeout=60, env=git_env())
 
 
 def update(apply):
@@ -305,7 +428,8 @@ def update(apply):
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
     if cmd == "scan":
-        sys.exit(1 if scan(Path(sys.argv[2] if len(sys.argv) > 2 else ".")) else 0)
+        rest = [a for a in sys.argv[2:] if a != "--strict"]
+        sys.exit(1 if scan(Path(rest[0] if rest else "."), strict="--strict" in sys.argv) else 0)
     if cmd == "deps" and len(sys.argv) > 2:
         sys.exit(deps(Path(sys.argv[3] if len(sys.argv) > 3 else ".").resolve(), sys.argv[2]))
     if cmd == "verify":

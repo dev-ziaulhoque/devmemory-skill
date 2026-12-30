@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.0.1 - 2026-12-30
+Security release. Please update.
+- Scanning a hostile repository could run a program named in its git config. Fixed.
+- `init`, `index` and `deps` could write through symlinks outside their target. Fixed.
+- Crafted files could hang the scanner or hide from it. Added `--strict`, more file types and patterns.
+- Cached bytecode in the skill folder is no longer loaded; `verify` flags unlisted files.
+
 ## v1.0.0 - 2026-12-19
 - Per-project memory: `.devmemory/` with code map, patterns, progress, learnings, decisions.
 - Symbol index (`name -> file:line`) for Python, JS/TS, Dart, PHP, Java/Kotlin, Swift, Go, Rust, Ruby, C#, Vue/Svelte; respects `.gitignore`, skips symlinks and big files, incremental re-index.

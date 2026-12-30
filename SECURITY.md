@@ -15,6 +15,9 @@
 | `verify` | Compares the skill's own files with `SHA256SUMS` (detects tampering and unlisted files). |
 | `update` / `update --apply` | Shows incoming changes first; applies fast-forward only, re-verifies, rolls back on failure. |
 
+## Untrusted repositories
+Use `scan --strict`: a repository can ship its own allowlist. Strict mode skips only `.git` and untracked dependency folders. Versions before 1.0.1 should not be used on code you do not trust. `SHA256SUMS` detects local changes; it does not prove who published a copy.
+
 ## Reporting a vulnerability
 Open a private security advisory on GitHub (Security tab), or an issue without exploit details.
 
